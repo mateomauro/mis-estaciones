@@ -200,8 +200,15 @@ export function tipoDeDia(fecha: string, feriado: boolean): TipoDia {
 }
 
 /**
+ * Desde la semana del 23/11/2026, el sábado y el feriado tienen dos escalones: las horas del día
+ * (9 a CR, 10 al pagar) al 1,5 y lo que pasa de ahí al doble. Antes iba todo al 1,5: lo anterior
+ * no se recalcula (lo pidió el papá).
+ */
+export const DOBLE_EN_SABADO_Y_FERIADO_DESDE = '2026-11-23'
+
+/**
  * Reparte un tramo en simples y extras mirando todos los tramos que hizo la
- * misma persona ese día (pueden ser de otras estaciones). Las horas simples se
+ * misma persona ese día (pueden ser de otras estaciones). Las horas del día se
  * van usando en orden de horario: si a la mañana estuvieron 6,5 h en una
  * estación, a la tarde en la otra solo les quedan 2,5 h simples.
  */
@@ -210,7 +217,6 @@ export function repartirTramo(tramo: Tramo, tramosDelDia: Tramo[], regla: Regla)
   const feriado = tramosDelDia.some((t) => t.feriado) || tramo.feriado
   const tipo = tipoDeDia(tramo.fecha, feriado)
   if (tipo === 'domingo') return { simples: 0, al50: 0, al100: minutos }
-  if (tipo === 'sabado' || tipo === 'feriado') return { simples: 0, al50: minutos, al100: 0 }
 
   const inicio = aMinutos(tramo.desde) ?? 0
   const anteriores = tramosDelDia.filter((t) => {
@@ -219,8 +225,14 @@ export function repartirTramo(tramo: Tramo, tramosDelDia: Tramo[], regla: Regla)
     return otroInicio < inicio || (otroInicio === inicio && t.id < tramo.id)
   })
   const usados = anteriores.reduce((suma, t) => suma + minutosDelTramo(t), 0)
-  const simples = Math.min(minutos, Math.max(0, regla.horasSimples * 60 - usados))
-  return { simples, al50: minutos - simples, al100: 0 }
+  // Lo que todavía entra en las horas del día (9 a CR, 10 al pagar).
+  const delDia = Math.min(minutos, Math.max(0, regla.horasSimples * 60 - usados))
+
+  if (tipo === 'sabado' || tipo === 'feriado') {
+    if (tramo.fecha < DOBLE_EN_SABADO_Y_FERIADO_DESDE) return { simples: 0, al50: minutos, al100: 0 }
+    return { simples: 0, al50: delDia, al100: minutos - delDia }
+  }
+  return { simples: delDia, al50: minutos - delDia, al100: 0 }
 }
 
 function sumar(a: Reparto, b: Reparto): Reparto {

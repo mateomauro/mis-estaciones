@@ -45,7 +45,9 @@ const numerosDesde = (columna: number): Partial<UserOptions> => ({
 
 /** Extras de un día, marcando si van al 1,5 o al doble por ser fin de semana o feriado. */
 function textoExtras(tipo: TipoDia, r: Reparto) {
-  if (tipo === 'sabado' || tipo === 'feriado') return `${horas(r.al50)} (×1,5)`
+  if (tipo === 'sabado' || tipo === 'feriado') {
+    return r.al100 > 0 ? `${horas(r.al50)} (×1,5) + ${horas(r.al100)} (×2)` : `${horas(r.al50)} (×1,5)`
+  }
   if (tipo === 'domingo') return `${horas(r.al100)} (×2)`
   return horas(r.al50)
 }
@@ -417,7 +419,8 @@ export function crearPlanillaPagos(semana: ResumenSemana, { titular, cliente }: 
   d.y += 4
   d.nota(
     `Cobrás a ${cliente}: día de 9 h, extra desde la hora 9. Le pagás: día de 10 h, extra desde la hora 10. ` +
-      'Sábado y feriado todo al 1,5; domingo todo al doble. La diferencia es el pulmón para aguinaldos y vacaciones.',
+      'Sábado y feriado: las horas del día al 1,5 y lo que pasa al doble; domingo todo al doble. ' +
+        'La diferencia es el pulmón para aguinaldos y vacaciones.',
   )
   d.y += 6
 

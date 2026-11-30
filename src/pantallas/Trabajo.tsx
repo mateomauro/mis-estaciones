@@ -39,8 +39,11 @@ function detalleDelDia(dia: DiaCalculado, conExtras: boolean) {
   const total = `${horas(dia.minutos)} h`
   if (!conExtras) return total
   if (dia.tipo === 'domingo') return `${total} · domingo, todo al doble`
-  if (dia.tipo === 'sabado') return `${total} · sábado, todo al 1,5`
-  if (dia.tipo === 'feriado') return `${total} · feriado, todo al 1,5`
+  if (dia.tipo === 'sabado' || dia.tipo === 'feriado') {
+    const cual = dia.tipo === 'sabado' ? 'sábado' : 'feriado'
+    const { al50, al100 } = dia.reparto
+    return al100 > 0 ? `${total} · ${cual}, ${horas(al50)} al 1,5 + ${horas(al100)} al doble` : `${total} · ${cual}, todo al 1,5`
+  }
   if (dia.relleno > 0) return `${total} · se cobra el día completo`
   if (dia.reparto.al50 === 0) return `${total} · sin extras`
   return `${total} · ${horas(dia.reparto.simples)} simples + ${horas(dia.reparto.al50)} extras`

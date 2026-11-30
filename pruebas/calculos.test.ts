@@ -546,3 +546,33 @@ test('Medio plus: suma la mitad justa del plus; sin el dato nuevo, el plus va en
   assert.equal(sinPlus.plus, 0)
   assert.equal(medio.total, completo.total - completo.plus + medio.plus)
 })
+
+// ——— Sábado y feriado en dos escalones (desde el 23/11/2026) ———
+
+test('Feriado: a CR 9 h al 1,5 y el resto al doble; al pagar, 10 h al 1,5 y el resto al doble', () => {
+  // Lunes 23/11, feriado, de 5:50 a 20:25 = 14 h 35 min.
+  const t = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-23', '05:50', '20:25', true)] })
+  assert.deepEqual(calcularTrabajo(t, [t]).empleados[0].reparto, { simples: 0, al50: 9 * 60, al100: 335 })
+  assert.deepEqual(calcularTrabajo(t, [t], REGLA_PAGO).empleados[0].reparto, { simples: 0, al50: 10 * 60, al100: 275 })
+})
+
+test('Sábado: igual que el feriado; el domingo sigue todo al doble', () => {
+  const t = trabajo({
+    empleadoIds: ['emi'],
+    tramos: [tramo('2026-11-28', '06:45', '21:40'), tramo('2026-11-29', '05:45', '20:45')],
+  })
+  const r = calcularTrabajo(t, [t])
+  assert.deepEqual(r.empleados[0].porTramo[t.tramos[0].id], { simples: 0, al50: 9 * 60, al100: 355 })
+  assert.deepEqual(r.empleados[0].porTramo[t.tramos[1].id], { simples: 0, al50: 0, al100: 15 * 60 })
+})
+
+test('Sábado partido en dos estaciones: las 9 h al 1,5 se cuentan sumando el día', () => {
+  const a = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-28', '07:00', '13:00')] })
+  const b = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-28', '14:00', '20:00')] })
+  assert.deepEqual(calcularTrabajo(b, [a, b]).empleados[0].reparto, { simples: 0, al50: 3 * 60, al100: 3 * 60 })
+})
+
+test('Antes del 23/11 no se recalcula: sábado y feriado siguen todo al 1,5', () => {
+  const t = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-21', '06:00', '20:00')] })
+  assert.deepEqual(calcularTrabajo(t, [t]).empleados[0].reparto, { simples: 0, al50: 14 * 60, al100: 0 })
+})
