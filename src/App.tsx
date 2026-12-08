@@ -6,6 +6,7 @@ import { db } from './nube/firebase.ts'
 import { PantallaGasto, PantallaGastos } from './pantallas/Gastos.tsx'
 import { PantallaHistorial } from './pantallas/Historial.tsx'
 import { Inicio } from './pantallas/Inicio.tsx'
+import { PantallaQuincena } from './pantallas/Quincena.tsx'
 import { PantallaSemana } from './pantallas/Semana.tsx'
 import { PantallaSinClave } from './pantallas/SinClave.tsx'
 import { PantallaTrabajo } from './pantallas/Trabajo.tsx'
@@ -38,6 +39,8 @@ function Pantallas() {
   if (gastoNuevo) return <PantallaGasto key={ruta} fecha={gastoNuevo[1]} />
   const gasto = /^\/gasto\/(.+)$/.exec(ruta)
   if (gasto) return <PantallaGasto key={ruta} id={gasto[1]} />
+  const quincena = /^\/quincena(?:\/(\d{4}-\d{2}-\d{2}))?$/.exec(ruta)
+  if (quincena) return <PantallaQuincena key={ruta} inicio={quincena[1]} />
   if (ruta === '/valores') return <PantallaValores />
   if (ruta === '/historial') return <PantallaHistorial />
   return <Inicio />

@@ -3,7 +3,17 @@
 // - Pagos y cuentas (uso interno): lo que se le paga a cada empleado, con todas las cuentas para controlar.
 import { jsPDF } from 'jspdf'
 import { autoTable, type RowInput, type UserOptions } from 'jspdf-autotable'
-import { empleadosDelTramo, type DiaCalculado, type PagoEmpleado, type Reparto, type ResultadoTrabajo, type ResumenSemana, type TipoDia } from './calculos.ts'
+import {
+  empleadosDelTramo,
+  type DiaCalculado,
+  type PagoEmpleado,
+  type PagoQuincena,
+  type Reparto,
+  type ResultadoTrabajo,
+  type ResumenQuincena,
+  type ResumenSemana,
+  type TipoDia,
+} from './calculos.ts'
 import { fechaCorta, horas, nombreDia, plata, plataExacta, rangoDeFechas } from './formato.ts'
 import type { Trabajo, Tramo } from './tipos.ts'
 import { nombreDelGasto } from './gastos.ts'
@@ -67,7 +77,8 @@ class Documento {
     }
   }
 
-  encabezado(titulo: string, semana: ResumenSemana, derechaArriba: string, derechaAbajo: string, colorAbajo: Color = SUAVE) {
+  /** `periodo`: "Semana del 7 al 13 de septiembre de 2026" o la quincena. */
+  encabezado(titulo: string, periodo: string, derechaArriba: string, derechaAbajo: string, colorAbajo: Color = SUAVE) {
     const { doc } = this
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(18)
@@ -76,7 +87,7 @@ class Documento {
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(11)
     doc.setTextColor(...TEXTO)
-    doc.text(`Semana ${rangoDeFechas(semana.inicio, semana.fin)} de ${semana.fin.slice(0, 4)}`, MARGEN, 28)
+    doc.text(periodo, MARGEN, 28)
     doc.setFont('helvetica', 'bold')
     doc.text(derechaArriba, this.derecha, 21, { align: 'right' })
     doc.setFontSize(10)
@@ -133,6 +144,8 @@ class Documento {
   }
 }
 
+const periodoSemana = (semana: ResumenSemana) => `Semana ${rangoDeFechas(semana.inicio, semana.fin)} de ${semana.fin.slice(0, 4)}`
+
 // ——— Planilla para el cliente ———
 
 /** Si el día de ese horario fue de semana, sábado, domingo o feriado. */
@@ -187,7 +200,7 @@ function importesDelTrabajo(trabajo: Trabajo, resultado: ResultadoTrabajo, titul
 
 export function crearPlanillaCliente(semana: ResumenSemana, { titular, cliente }: DatosPlanilla): jsPDF {
   const d = new Documento()
-  d.encabezado('Liquidación semanal', semana, titular, `Para: ${cliente}`)
+  d.encabezado('Liquidación semanal', periodoSemana(semana), titular, `Para: ${cliente}`)
 
   for (const { trabajo, resultado } of semana.cobros) {
     // Cada trabajo entero en la misma hoja, si entra: título, horarios y detalle (unos 8 mm por renglón).
@@ -399,7 +412,7 @@ function detalleDelEmpleado(d: Documento, pago: PagoEmpleado, cliente: string) {
 
 export function crearPlanillaPagos(semana: ResumenSemana, { titular, cliente }: DatosPlanilla): jsPDF {
   const d = new Documento()
-  d.encabezado('Pagos y cuentas', semana, titular, 'USO INTERNO: no mandar al cliente', ACENTO)
+  d.encabezado('Pagos y cuentas', periodoSemana(semana), titular, 'USO INTERNO: no mandar al cliente', ACENTO)
 
   d.titulo('Resumen de pagos')
   d.y += 3
@@ -454,6 +467,102 @@ export function crearPlanillaPagos(semana: ResumenSemana, { titular, cliente }: 
   d.y += 8
   for (const pago of semana.pagos) detalleDelEmpleado(d, pago, cliente)
   return d.terminar()
+}
+
+// ——— Pago quincenal (uso interno) ———
+
+export const periodoQuincena = (q: ResumenQuincena) =>
+  `Quincena ${rangoDeFechas(q.inicio, q.fin)} de ${q.fin.slice(0, 4)}`
+
+function detalleQuincenal(d: Documento, pago: PagoQuincena) {
+  d.lugarPara(60)
+  const valores = pago.grupos.map((g) => pesos(g.valorDia)).join(' / ')
+  d.titulo(pago.nombre, `Día pago ${valores}`)
+  d.y += 3
+  const hayRelleno = pago.dias.some((dia) => horasHechas(dia.pago) > dia.minutos)
+  const suma = (campo: keyof Reparto) => pago.dias.reduce((s, dia) => s + dia.pago[campo], 0)
+  d.tabla({
+    head: [['Día', 'Fecha', 'Trabajo', 'Horario', 'Horas', 'Simples', 'Extras']],
+    body: pago.dias.map((dia) => [
+      nombreDia(dia.tramo.fecha).slice(0, 3) + (dia.tipo === 'feriado' ? ' (fer.)' : ''),
+      fechaCorta(dia.tramo.fecha),
+      nombreDelTrabajo(dia.trabajo),
+      dia.tramo.cancelado ? 'Viaje cancelado' : `${dia.tramo.desde} a ${dia.tramo.hasta}`,
+      horas(dia.minutos) + (horasHechas(dia.pago) > dia.minutos ? ' *' : ''),
+      horas(dia.pago.simples),
+      textoExtras(dia.tipo, dia.pago),
+    ]),
+    foot: [
+      [
+        { content: 'Total', colSpan: 4 },
+        horas(pago.dias.reduce((s, dia) => s + dia.minutos, 0)),
+        horas(suma('simples')),
+        horas(suma('al50') + suma('al100')),
+      ],
+    ],
+    styles: { ...estiloTabla.styles, fontSize: 8.5, cellPadding: 1.4 },
+    ...numerosDesde(4),
+  })
+  if (hayRelleno) {
+    d.y += 4
+    d.nota('* Se cuenta más de lo trabajado: con 9 h o más en fábrica se paga el día completo de 10 h, y el viaje cancelado es medio día (5 h).')
+  }
+  d.y += 3
+  const cuentas: RowInput[] = []
+  for (const g of pago.grupos) {
+    const aclaracion = pago.grupos.length > 1 ? ` (día a ${pesos(g.valorDia)})` : ''
+    const renglon = (concepto: string, minutos: number, factor: number, monto: number) => {
+      if (minutos > 0) cuentas.push([concepto + aclaracion, `${horasDe(minutos)} × ${pesosExactos(g.valorHora * factor)}`, pesos(monto)])
+    }
+    renglon('Simples', g.reparto.simples, 1, g.montoSimples)
+    renglon('Extras al 50%', g.reparto.al50, 1.5, g.montoAl50)
+    renglon('Extras al doble', g.reparto.al100, 2, g.montoAl100)
+  }
+  const pagar = `Lo que le pagás a ${pago.nombre}` + (pago.faltaValor ? ' (falta cargar su valor por día)' : '')
+  d.tabla({
+    // Es chica: si no entra entera, pasa toda a la hoja siguiente.
+    pageBreak: 'avoid',
+    head: [['Concepto', 'Cuenta', 'Importe']],
+    body: cuentas,
+    foot: [[{ content: pagar, colSpan: 2 }, pesos(pago.total)]],
+    footStyles: { fillColor: ACENTO, textColor: 255, fontStyle: 'bold' },
+    headStyles: { ...estiloTabla.headStyles, fillColor: SUAVE },
+    columnStyles: { 1: { cellWidth: 55 }, 2: { cellWidth: 32 } },
+    ...numerosDesde(2),
+  })
+  d.y += 12
+}
+
+export function crearPlanillaQuincena(quincena: ResumenQuincena, { titular }: DatosPlanilla): jsPDF {
+  const d = new Documento()
+  d.encabezado('Pago quincenal', periodoQuincena(quincena), titular, 'USO INTERNO: no mandar al cliente', ACENTO)
+  d.titulo('Resumen de pagos')
+  d.y += 3
+  d.tabla({
+    head: [['Empleado', 'Horas simples', 'Horas extras', 'Le pagás']],
+    body: quincena.pagos.map((p) => [p.nombre, horas(p.reparto.simples), horas(p.reparto.al50 + p.reparto.al100), pesos(p.total)]),
+    foot: [['Total', '', '', pesos(quincena.totalPagos)]],
+    ...numerosDesde(1),
+  })
+  d.y += 4
+  d.nota(
+    'Día de 10 h, extra desde la hora 10. Sábado y feriado: las horas del día al 1,5 y lo que pasa al doble; ' +
+      'domingo todo al doble. Se cuenta cada día por su fecha, en la estación que sea. Emi cobra por semana y no está acá.',
+  )
+  d.y += 10
+  d.lugarPara(20)
+  d.titulo('DETALLE POR EMPLEADO', undefined, 11)
+  d.y += 8
+  for (const pago of quincena.pagos) detalleQuincenal(d, pago)
+  return d.terminar()
+}
+
+export async function planillaQuincena(quincena: ResumenQuincena, datos: DatosPlanilla, compartir: boolean) {
+  const doc = crearPlanillaQuincena(quincena, datos)
+  const nombre = `Pago quincena ${rangoDeFechas(quincena.inicio, quincena.fin)}.pdf`
+  if (!compartir) return doc.save(nombre)
+  const archivo = new File([doc.output('blob')], nombre, { type: 'application/pdf' })
+  await navigator.share({ files: [archivo], title: nombre })
 }
 
 // ——— Descargar o compartir ———

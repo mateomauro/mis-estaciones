@@ -4,14 +4,15 @@ import {
   calcularTrabajo,
   diaDeLaSemana,
   empleadosDelTramo,
-  inicioDeSemana,
   presenciaMia,
+  semanaDe,
+  semanasPosibles,
   type DiaCalculado,
   type GrupoProporcional,
   type ResultadoTrabajo,
 } from '../calculos.ts'
 import { useDatos } from '../datos.tsx'
-import { conY, horas, hoy, nombreDia, nuevoId, numero, plata, sumarDias } from '../formato.ts'
+import { conY, horas, hoy, nombreDia, nuevoId, numero, plata, rangoCorto, sumarDias } from '../formato.ts'
 import { ir, volver } from '../navegacion.ts'
 import type { Descuento, Empleado, Externo, PresenciaMia, Trabajo, Tramo } from '../tipos.ts'
 import { nombreCliente, nombreDelTrabajo, TIPOS } from '../tiposDeTrabajo.ts'
@@ -519,8 +520,26 @@ export function PantallaTrabajo({ id }: { id: string }) {
       tramos: trabajo.tramos.map(({ yo, ...tramo }) => (marcada && yo ? { ...tramo, yo } : tramo)),
     })
 
+  // Los empleados que se dieron de alta en Valores después de crear el trabajo también se pueden marcar.
+  const nuevosEnValores = conEmpleados
+    ? valores.empleados.filter((e) => !trabajo.valores.empleados.some((x) => x.id === e.id))
+    : []
+  const empleadosParaElegir = [...trabajo.valores.empleados, ...nuevosEnValores]
+  // Al marcar a uno de esos, se suma al trabajo con sus valores de hoy (sin tocar los de los demás).
+  const sumarNuevos = (ids: string[]): Partial<Trabajo> => {
+    const faltan = nuevosEnValores.filter((e) => ids.includes(e.id))
+    if (faltan.length === 0) return {}
+    return { valores: { ...trabajo.valores, empleados: [...trabajo.valores.empleados, ...structuredClone(faltan)] } }
+  }
+
   const cambiarTramo = (tramoId: string, cambios: Partial<Tramo>) =>
-    cambiar({ tramos: trabajo.tramos.map((t) => (t.id === tramoId ? { ...t, ...cambios } : t)) })
+    cambiar({
+      tramos: trabajo.tramos.map((t) => (t.id === tramoId ? { ...t, ...cambios } : t)),
+      ...sumarNuevos(cambios.empleadoIds ?? []),
+    })
+
+  // Si tiene días de dos semanas (o arrancó un fin de semana), elige en qué semana se cobra entera.
+  const semanas = semanasPosibles(trabajo)
 
   // Gente de afuera cargada en cualquier trabajo, para sugerir el nombre.
   const sugerencias = [...new Set(trabajos.flatMap((t) => t.tramos.flatMap((x) => x.externos ?? []).map((x) => x.nombre)))].sort()
@@ -550,12 +569,12 @@ export function PantallaTrabajo({ id }: { id: string }) {
     cambiar({ tramos: [...trabajo.tramos, nuevo] })
   }
 
-  const alternarEmpleado = (empleadoId: string) =>
-    cambiar({
-      empleadoIds: trabajo.empleadoIds.includes(empleadoId)
-        ? trabajo.empleadoIds.filter((i) => i !== empleadoId)
-        : [...trabajo.empleadoIds, empleadoId],
-    })
+  const alternarEmpleado = (empleadoId: string) => {
+    const empleadoIds = trabajo.empleadoIds.includes(empleadoId)
+      ? trabajo.empleadoIds.filter((i) => i !== empleadoId)
+      : [...trabajo.empleadoIds, empleadoId]
+    cambiar({ empleadoIds, ...sumarNuevos(empleadoIds) })
+  }
 
   const otrosTrabajosDelDia = (tramo: Tramo) => {
     const ids = empleadosDelTramo(trabajo, tramo)
@@ -598,7 +617,7 @@ export function PantallaTrabajo({ id }: { id: string }) {
                   <span className="font-normal text-texto-suave">(si un día fueron otros, lo cambiás en ese día)</span>
                 </legend>
                 <div className="flex flex-wrap gap-2">
-                  {trabajo.valores.empleados.map((empleado) => (
+                  {empleadosParaElegir.map((empleado) => (
                     <BotonEmpleado
                       key={empleado.id}
                       empleado={empleado}
@@ -638,7 +657,7 @@ export function PantallaTrabajo({ id }: { id: string }) {
                   conEmpleados && (
                     <GenteDelDia
                       tramo={dia.tramo}
-                      empleados={trabajo.valores.empleados}
+                      empleados={empleadosParaElegir}
                       idsDeSiempre={trabajo.empleadoIds}
                       sugerencias={sugerencias}
                       conVos={trabajo.tipo === 'estacion' && fuiYo && presenciaMia(trabajo, dia.tramo) !== 'no'}
@@ -652,11 +671,20 @@ export function PantallaTrabajo({ id }: { id: string }) {
                 alQuitar={() => cambiar({ tramos: trabajo.tramos.filter((t) => t.id !== dia.tramo.id) })}
               />
             ))}
-            {new Set(trabajo.tramos.map((t) => inicioDeSemana(t.fecha))).size > 1 && (
-              <Aviso tipo="atencion">
-                Hay días de dos semanas distintas. Conviene cargar un trabajo por semana, así el resumen de cada semana da
-                bien.
-              </Aviso>
+            {semanas.length > 1 && (
+              <div className="flex flex-col gap-2 rounded-lg bg-fondo p-2">
+                <span className="text-sm font-semibold">¿En qué semana la cobrás?</span>
+                <Opciones
+                  etiqueta="¿En qué semana la cobrás?"
+                  valor={semanaDe(trabajo)}
+                  opciones={semanas.map((s) => [s, `Semana ${rangoCorto(s, sumarDias(s, 6))}`])}
+                  alCambiar={(semana) => cambiar({ semana })}
+                />
+                <p className="text-sm text-texto-suave">
+                  Va entera a esa semana, con todos sus días, el plus y los descuentos. Las horas de cada día se siguen
+                  contando con lo que hicieron ese día en otras estaciones.
+                </p>
+              </div>
             )}
             <Boton variante="secundario" icono={Plus} onClick={agregarDia}>
               Agregar día

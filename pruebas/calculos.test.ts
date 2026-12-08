@@ -4,11 +4,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   calcularTrabajo,
+  finDeQuincena,
+  inicioDeQuincena,
   inicioDeSemana,
   listarSemanas,
   minutosDelTramo,
   REGLA_PAGO,
+  quincenaVecina,
+  resumirQuincena,
   resumirSemana,
+  semanaDe,
+  semanasPosibles,
 } from '../src/calculos.ts'
 import type { Trabajo, Tramo, Valores } from '../src/tipos.ts'
 
@@ -575,4 +581,90 @@ test('Sábado partido en dos estaciones: las 9 h al 1,5 se cuentan sumando el d�
 test('Antes del 23/11 no se recalcula: sábado y feriado siguen todo al 1,5', () => {
   const t = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-21', '06:00', '20:00')] })
   assert.deepEqual(calcularTrabajo(t, [t]).empleados[0].reparto, { simples: 0, al50: 14 * 60, al100: 0 })
+})
+
+// ——— Estación que arranca el sábado y se cobra en la semana siguiente ———
+
+test('Semana elegida: la estación va entera a la semana que él elige, con el plus', () => {
+  // Arranca el sábado 28/11 y sigue el lunes 30/11. La otra terminó ese sábado.
+  const sabado = tramo('2026-11-28', '07:00', '17:00')
+  const kimili = trabajo({ empleadoIds: ['emi'], conPlus: true, tramos: [sabado, tramo('2026-11-30', '07:00', '16:00')] })
+  const otra = trabajo({ empleadoIds: ['emi'], tramos: [tramo('2026-11-28', '05:00', '06:30')] })
+  assert.deepEqual(semanasPosibles(kimili), ['2026-11-23', '2026-11-30'])
+  // Sin elegir, como antes: la semana del primer día.
+  assert.equal(semanaDe(kimili), '2026-11-23')
+  const elegida = { ...kimili, semana: '2026-11-30' }
+  assert.equal(semanaDe(elegida), '2026-11-30')
+  const todos = [elegida, otra]
+  const anterior = resumirSemana('2026-11-23', todos, 21)
+  const siguiente = resumirSemana('2026-11-30', todos, 21)
+  assert.deepEqual(anterior.cobros.map((c) => c.trabajo.id), [otra.id])
+  assert.deepEqual(siguiente.cobros.map((c) => c.trabajo.id), [elegida.id])
+  assert.equal(siguiente.plus, 541703)
+  // El sábado se sigue contando junto con la otra estación de ese día: 1,5 h antes, quedan 7,5 al 1,5.
+  const emi = siguiente.cobros[0].resultado.empleados[0]
+  assert.deepEqual(emi.porTramo[sabado.id], { simples: 0, al50: 7.5 * 60, al100: 2.5 * 60 })
+})
+
+test('Semana elegida: si solo cargó el sábado, ya la puede pasar a la semana siguiente', () => {
+  const t = trabajo({ tramos: [tramo('2026-12-05', '07:00', '17:00')], semana: '2026-12-07' })
+  assert.deepEqual(semanasPosibles(t), ['2026-11-30', '2026-12-07'])
+  assert.equal(semanaDe(t), '2026-12-07')
+  // Si después borra ese día y queda otro, una semana que ya no corresponde no se usa.
+  const otro = { ...t, tramos: [tramo('2026-12-02', '07:00', '17:00')] }
+  assert.equal(semanaDe(otro), '2026-11-30')
+})
+
+// ——— Pago quincenal ———
+
+test('Quincenas: del 1 al 15 y del 16 al último día del mes', () => {
+  assert.equal(inicioDeQuincena('2026-12-08'), '2026-12-01')
+  assert.equal(inicioDeQuincena('2026-12-15'), '2026-12-01')
+  assert.equal(inicioDeQuincena('2026-12-16'), '2026-12-16')
+  assert.equal(finDeQuincena('2026-12-01'), '2026-12-15')
+  assert.equal(finDeQuincena('2026-12-16'), '2026-12-31')
+  assert.equal(finDeQuincena('2026-11-16'), '2026-11-30')
+  assert.equal(finDeQuincena('2027-02-16'), '2027-02-28')
+  assert.equal(finDeQuincena('2028-02-16'), '2028-02-29')
+  assert.equal(quincenaVecina('2026-12-01', -1), '2026-11-16')
+  assert.equal(quincenaVecina('2026-11-16', 1), '2026-12-01')
+  assert.equal(quincenaVecina('2026-12-16', 1), '2027-01-01')
+})
+
+test('Pago quincenal: día por día según la fecha, sin Emi, y una estación del 31 al 3 se parte', () => {
+  const v: Valores = {
+    ...valores,
+    empleados: valores.empleados.map((e) => ({ ...e, diaPago: e.diaPago || 70000 })),
+  }
+  const t = trabajo({
+    valores: v,
+    empleadoIds: ['emi', 'nico'],
+    tramos: [
+      tramo('2026-12-30', '07:00', '19:00'), // miércoles: 10 simples + 2 extras
+      tramo('2026-12-31', '07:00', '15:00'), // jueves: 8 simples
+      tramo('2027-01-01', '07:00', '15:00', true), // feriado
+    ],
+  })
+  const segunda = resumirQuincena('2026-12-16', [t])
+  assert.deepEqual(segunda.pagos.map((p) => p.nombre), ['Nico'])
+  const nico = segunda.pagos[0]
+  assert.equal(nico.dias.length, 2)
+  assert.deepEqual(nico.reparto, { simples: 18 * 60, al50: 2 * 60, al100: 0 })
+  assert.equal(nico.total, Math.round(18 * 7000) + Math.round(2 * 7000 * 1.5))
+  assert.equal(segunda.totalPagos, nico.total)
+  // El 1/1 va a la quincena siguiente.
+  const primera = resumirQuincena('2027-01-01', [t])
+  assert.equal(primera.pagos[0].dias.length, 1)
+  assert.deepEqual(primera.pagos[0].reparto, { simples: 0, al50: 8 * 60, al100: 0 })
+})
+
+test('Pago quincenal: da lo mismo que sumar las semanas', () => {
+  const v: Valores = { ...valores, empleados: valores.empleados.map((e) => ({ ...e, diaPago: e.diaPago || 70000 })) }
+  const a = trabajo({ valores: v, empleadoIds: ['nico'], tramos: [tramo('2026-12-04', '07:00', '19:00'), tramo('2026-12-05', '07:00', '19:00')] })
+  const b = trabajo({ valores: v, empleadoIds: ['nico'], tramos: [tramo('2026-12-07', '07:00', '18:00'), tramo('2026-12-13', '07:00', '12:00')] })
+  const quincena = resumirQuincena('2026-12-01', [a, b]).pagos[0]
+  const semanas = [resumirSemana('2026-11-30', [a, b], 21), resumirSemana('2026-12-07', [a, b], 21)]
+  const reparto = semanas.flatMap((s) => s.pagos).reduce((r, p) => ({ simples: r.simples + p.reparto.simples, al50: r.al50 + p.reparto.al50, al100: r.al100 + p.reparto.al100 }), { simples: 0, al50: 0, al100: 0 })
+  assert.deepEqual(quincena.reparto, reparto)
+  cerca(quincena.total, semanas.flatMap((s) => s.pagos).reduce((s, p) => s + p.total, 0), 2)
 })

@@ -432,8 +432,24 @@ export function inicioDeSemana(fecha: string): string {
   return sumarDias(fecha, -((diaDeLaSemana(fecha) + 6) % 7))
 }
 
-/** Semana a la que pertenece un trabajo: la de su primer día. */
+/**
+ * Semanas en las que se puede cobrar un trabajo: las de sus días y, si el último día cayó sábado o
+ * domingo, también la siguiente (la estación que arrancó el sábado y sigue el lunes).
+ */
+export function semanasPosibles(trabajo: Trabajo): string[] {
+  const fechas = trabajo.tramos.map((t) => t.fecha).sort()
+  const semanas = [...new Set(fechas.map(inicioDeSemana))]
+  const ultima = fechas.at(-1)
+  if (ultima && [0, 6].includes(diaDeLaSemana(ultima))) {
+    const siguiente = sumarDias(inicioDeSemana(ultima), 7)
+    if (!semanas.includes(siguiente)) semanas.push(siguiente)
+  }
+  return semanas
+}
+
+/** Semana en la que se cobra un trabajo, entero: la que eligió él o, si no eligió, la de su primer día. */
 export function semanaDe(trabajo: Trabajo): string {
+  if (trabajo.semana && semanasPosibles(trabajo).includes(trabajo.semana)) return trabajo.semana
   const primera = trabajo.tramos.map((t) => t.fecha).sort()[0]
   return inicioDeSemana(primera ?? trabajo.creada.slice(0, 10))
 }
@@ -508,8 +524,11 @@ export function resumirSemana(inicio: string, todos: Trabajo[], porcentajeIva: n
   const trabajos = todos
     .filter((t) => semanaDe(t) === inicio)
     .sort((a, b) => (a.tramos[0]?.fecha ?? '').localeCompare(b.tramos[0]?.fecha ?? '') || a.creada.localeCompare(b.creada))
-  // Los días partidos solo pueden combinarse con trabajos de la misma semana: así no se recorre todo el historial.
-  const cercanos = todos.filter((t) => trabajos.includes(t) || t.tramos.some((x) => x.fecha >= inicio && x.fecha <= fin))
+  // Los días partidos se combinan con los trabajos de esas mismas fechas: así no se recorre todo el historial.
+  // Un trabajo que se cobra en esta semana puede tener días de la anterior (arrancó el sábado).
+  const fechas = [inicio, fin, ...trabajos.flatMap((t) => t.tramos.map((x) => x.fecha))].sort()
+  const [desde, hasta] = [fechas[0], fechas.at(-1)!]
+  const cercanos = todos.filter((t) => trabajos.includes(t) || t.tramos.some((x) => x.fecha >= desde && x.fecha <= hasta))
   const cobros = trabajos.map((trabajo) => ({ trabajo, resultado: calcularTrabajo(trabajo, cercanos) }))
   const sumarCobros = (dato: (r: ResultadoTrabajo) => number) => cobros.reduce((s, c) => s + dato(c.resultado), 0)
 
@@ -602,4 +621,113 @@ export function resumirSemana(inicio: string, todos: Trabajo[], porcentajeIva: n
     descuentos: sumarCobros((r) => r.descuentos),
     ganancia: subtotal - totalPagos,
   }
+}
+
+// ——— Pago quincenal ———
+
+/** Primer día de la quincena de una fecha: el 1 o el 16 del mes. */
+export function inicioDeQuincena(fecha: string): string {
+  return `${fecha.slice(0, 8)}${Number(fecha.slice(8, 10)) <= 15 ? '01' : '16'}`
+}
+
+/** Último día de la quincena: el 15 o el último del mes (28, 29, 30 o 31). */
+export function finDeQuincena(inicio: string): string {
+  if (inicio.endsWith('-01')) return `${inicio.slice(0, 8)}15`
+  return sumarDias(`${sumarDias(`${inicio.slice(0, 8)}01`, 31).slice(0, 8)}01`, -1)
+}
+
+/** La quincena anterior o la siguiente. */
+export const quincenaVecina = (inicio: string, hacia: -1 | 1) =>
+  hacia === 1 ? sumarDias(finDeQuincena(inicio), 1) : inicioDeQuincena(sumarDias(inicio, -1))
+
+/** Todos cobran por quincena menos Emi, que sigue cobrando por semana. */
+export const cobraPorQuincena = (empleado: { id: string; nombre: string }) =>
+  empleado.id !== 'emi' && !/^emi(liano)?$/i.test(empleado.nombre.trim())
+
+/** Un horario de un empleado en la quincena, con cómo se le paga (extra desde la hora 10). */
+export type DiaPago = { trabajo: Trabajo; tramo: Tramo; minutos: number; tipo: TipoDia; pago: Reparto }
+
+export type PagoQuincena = {
+  empleadoId: string
+  nombre: string
+  reparto: Reparto
+  grupos: GrupoPago[]
+  montoSimples: number
+  montoExtras: number
+  total: number
+  dias: DiaPago[]
+  /** No tiene cargado lo que se le paga por día en algún trabajo de la quincena. */
+  faltaValor: boolean
+}
+
+export type ResumenQuincena = { inicio: string; fin: string; pagos: PagoQuincena[]; totalPagos: number }
+
+/**
+ * Lo que se le paga a cada empleado en la quincena. Se toma día por día según la fecha, sin importar
+ * en qué semana se cobró la estación: una que va del 31 al 3 se parte entre las dos quincenas.
+ * Las extras se cuentan por día, así que da lo mismo que sumar las semanas (salvo redondeos de centavos).
+ */
+export function resumirQuincena(inicio: string, todos: Trabajo[]): ResumenQuincena {
+  const fin = finDeQuincena(inicio)
+  const enLaQuincena = (fecha: string) => fecha >= inicio && fecha <= fin
+  const trabajos = todos
+    .filter((t) => t.tipo !== 'medicion' && t.tramos.some((x) => enLaQuincena(x.fecha)))
+    .sort((a, b) => (a.tramos.map((x) => x.fecha).sort()[0] ?? '').localeCompare(b.tramos.map((x) => x.fecha).sort()[0] ?? ''))
+
+  const pagos = new Map<string, PagoQuincena>()
+  for (const trabajo of trabajos) {
+    const resultado = calcularTrabajo(trabajo, trabajos, REGLA_PAGO)
+    for (const linea of resultado.empleados) {
+      const empleado = trabajo.valores.empleados.find((e) => e.id === linea.empleadoId)
+      if (!empleado || !cobraPorQuincena(empleado)) continue
+      const dias = resultado.dias.filter((d) => enLaQuincena(d.tramo.fecha) && linea.porTramo[d.tramo.id])
+      if (dias.length === 0) continue
+      const p: PagoQuincena = pagos.get(linea.empleadoId) ?? {
+        empleadoId: linea.empleadoId,
+        nombre: linea.nombre,
+        reparto: CERO,
+        grupos: [],
+        montoSimples: 0,
+        montoExtras: 0,
+        total: 0,
+        dias: [],
+        faltaValor: false,
+      }
+      p.nombre = linea.nombre
+      p.faltaValor ||= !empleado.diaPago
+      let grupo = p.grupos.find((g) => g.valorDia === empleado.diaPago)
+      if (!grupo) {
+        grupo = {
+          valorDia: empleado.diaPago,
+          valorHora: empleado.diaPago / REGLA_PAGO.horasDelDia,
+          reparto: CERO,
+          montoSimples: 0,
+          montoAl50: 0,
+          montoAl100: 0,
+          total: 0,
+        }
+        p.grupos.push(grupo)
+      }
+      for (const d of dias) {
+        const pago = linea.porTramo[d.tramo.id]
+        p.dias.push({ trabajo, tramo: d.tramo, minutos: d.minutos, tipo: d.tipo, pago })
+        grupo.reparto = sumar(grupo.reparto, pago)
+      }
+      pagos.set(p.empleadoId, p)
+    }
+  }
+
+  const lista = [...pagos.values()].map((p) => {
+    const grupos = p.grupos.map((g) => ({ ...g, ...montosDe(g.reparto, g.valorHora) }))
+    return {
+      ...p,
+      grupos,
+      dias: [...p.dias].sort((a, b) => a.tramo.fecha.localeCompare(b.tramo.fecha) || a.tramo.desde.localeCompare(b.tramo.desde)),
+      reparto: grupos.reduce((r, g) => sumar(r, g.reparto), CERO),
+      montoSimples: grupos.reduce((s, g) => s + g.montoSimples, 0),
+      montoExtras: grupos.reduce((s, g) => s + g.montoAl50 + g.montoAl100, 0),
+      total: grupos.reduce((s, g) => s + g.total, 0),
+    }
+  })
+  return { inicio, fin, pagos: lista, totalPagos: lista.reduce((s, p) => s + p.total, 0) }
 }

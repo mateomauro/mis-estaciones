@@ -1,4 +1,4 @@
-import { CalendarRange, Factory, FileText, History, Plus, Receipt, Ruler, Settings } from 'lucide-react'
+import { CalendarRange, Factory, FileText, HandCoins, History, Plus, Receipt, Ruler, Settings } from 'lucide-react'
 import { useEffect } from 'react'
 import { inicioDeSemana, listarSemanas, resumirSemana, type ResumenSemana } from '../calculos.ts'
 import { useDatos } from '../datos.tsx'
@@ -149,6 +149,9 @@ export function Inicio() {
         <div className="flex flex-col gap-4 lg:col-start-1 lg:row-start-2">
           <ComoSeUsa abierto={listo && !ultima} />
           <div className="flex flex-col">
+            <BotonTexto icono={HandCoins} onClick={() => ir('/quincena')}>
+              Pago quincenal a empleados
+            </BotonTexto>
             <BotonTexto icono={History} onClick={() => ir('/historial')}>
               Historial y totales por mes
             </BotonTexto>

@@ -89,6 +89,11 @@ export type Trabajo = {
   /** Ya terminaron ahí (con o sin plus): deja de aparecer en "¿Dónde estuvieron hoy?". */
   cerrada?: boolean
   tramos: Tramo[]
+  /**
+   * Lunes de la semana en la que se cobra, si él la eligió (por ejemplo, una estación que arrancó
+   * un sábado y la cobra entera en la semana siguiente). Sin el dato, la semana de su primer día.
+   */
+  semana?: string
   descuentos: Descuento[]
   /** Copia de los valores vigentes al crear el trabajo. */
   valores: Valores
